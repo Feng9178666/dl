@@ -1,0 +1,328 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<title>视频直链下载</title>
+<style>
+  :root {
+    --bg: #f2f2f7;
+    --card: #ffffff;
+    --line: rgba(60,60,67,.12);
+    --ink: #1c1c1e;
+    --ink2: rgba(60,60,67,.6);
+    --ink3: rgba(60,60,67,.35);
+    --accent: #0a84ff;
+    --good: #34c759;
+    --bad: #ff3b30;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #000000;
+      --card: #1c1c1e;
+      --line: rgba(84,84,88,.5);
+      --ink: #ffffff;
+      --ink2: rgba(235,235,245,.6);
+      --ink3: rgba(235,235,245,.3);
+      --accent: #0a84ff;
+    }
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    font: 16px -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", system-ui, sans-serif;
+    background: var(--bg);
+    color: var(--ink);
+    padding: 16px 16px calc(32px + env(safe-area-inset-bottom));
+    max-width: 720px;
+    margin: 0 auto;
+  }
+  h1 { font-size: 26px; font-weight: 700; letter-spacing: -.02em; margin: 6px 0 4px; }
+  .sub { color: var(--ink2); font-size: 13px; margin-bottom: 16px; line-height: 1.5; }
+  .card { background: var(--card); border-radius: 16px; padding: 14px; margin-bottom: 12px; }
+  label { display: block; font-size: 13px; color: var(--ink2); margin-bottom: 8px; }
+  textarea {
+    width: 100%;
+    min-height: 78px;
+    resize: vertical;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    background: transparent;
+    color: var(--ink);
+    font: 15px ui-monospace, SFMono-Regular, Menlo, monospace;
+    padding: 10px 12px;
+    outline: none;
+  }
+  textarea:focus { border-color: var(--accent); }
+  .row { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+  button {
+    font: 600 15px -apple-system, system-ui, sans-serif;
+    border: 0;
+    border-radius: 12px;
+    padding: 11px 16px;
+    background: rgba(120,120,128,.14);
+    color: var(--ink);
+    flex: 1;
+    min-width: 88px;
+  }
+  button:active { opacity: .7; }
+  button.primary { background: var(--accent); color: #fff; }
+  button.ghost { background: transparent; color: var(--accent); padding: 6px 0; flex: 0; min-width: 0; }
+  button:disabled { opacity: .45; }
+  .bar { height: 4px; border-radius: 2px; background: var(--line); overflow: hidden; margin-top: 12px; display: none; }
+  .bar > i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .15s ease; }
+  #status { font-size: 13px; color: var(--ink2); margin-top: 10px; line-height: 1.5; min-height: 18px; word-break: break-all; }
+  #status.ok { color: var(--good); }
+  #status.err { color: var(--bad); }
+  .preview { display: none; margin-top: 12px; }
+  .preview video, .preview audio { width: 100%; border-radius: 12px; background: #000; }
+  .hint { font-size: 12px; color: var(--ink3); line-height: 1.6; margin-top: 10px; }
+  .list { margin: 0; padding: 0; list-style: none; }
+  .list li { display: flex; align-items: center; gap: 10px; padding: 10px 0; border-top: 1px solid var(--line); }
+  .list li:first-child { border-top: 0; }
+  .list .name { flex: 1; min-width: 0; }
+  .list .name b { display: block; font-size: 14px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .list .name span { display: block; font-size: 12px; color: var(--ink3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .empty { color: var(--ink3); font-size: 14px; text-align: center; padding: 18px 0; }
+  h2 { font-size: 13px; color: var(--ink2); font-weight: 600; margin: 0 0 6px; text-transform: none; }
+</style>
+</head>
+<body>
+  <h1>直链下载</h1>
+  <div class="sub">粘贴视频或音频直链（mp4 / mp3 / m4a / mov / webm），抓成文件存到「文件」，不用再被 Safari 拉去播放。</div>
+
+  <div class="card">
+    <label>链接</label>
+    <textarea id="url" placeholder="https://…/video.mp4?sign=…  每行一个也可以" autocomplete="off" autocapitalize="off" spellcheck="false"></textarea>
+    <div class="row">
+      <button class="primary" id="go">下载</button>
+      <button id="paste">粘贴</button>
+      <button id="clear">清空</button>
+    </div>
+    <div class="bar" id="bar"><i></i></div>
+    <div id="status"></div>
+    <div class="preview" id="preview"></div>
+    <div class="hint" id="hint"></div>
+  </div>
+
+  <div class="card">
+    <h2>最近</h2>
+    <ul class="list" id="history"></ul>
+  </div>
+
+<script>
+(function () {
+  const $ = (id) => document.getElementById(id);
+  const urlBox = $('url'), statusEl = $('status'), bar = $('bar'), barFill = bar.querySelector('i');
+  const preview = $('preview'), hint = $('hint'), historyEl = $('history');
+  const KEY = 'dl-history-v1';
+
+  function setStatus(text, kind) {
+    statusEl.textContent = text || '';
+    statusEl.className = kind || '';
+  }
+
+  function setProgress(p) {
+    if (p == null) { bar.style.display = 'none'; barFill.style.width = '0'; return; }
+    bar.style.display = 'block';
+    barFill.style.width = Math.max(2, Math.min(100, p * 100)) + '%';
+  }
+
+  function pickUrl() {
+    const raw = urlBox.value.split('\n').map(s => s.trim()).filter(Boolean);
+    return raw[0] || '';
+  }
+
+  function fileName(u, type) {
+    let name = 'download';
+    try {
+      const p = new URL(u).pathname.split('/').filter(Boolean).pop();
+      if (p) name = decodeURIComponent(p);
+    } catch (e) {}
+    if (!/\.[a-z0-9]{2,5}$/i.test(name)) {
+      const map = { 'video/mp4': '.mp4', 'video/quicktime': '.mov', 'video/webm': '.webm',
+                    'audio/mpeg': '.mp3', 'audio/mp4': '.m4a', 'audio/aac': '.aac', 'audio/wav': '.wav' };
+      name += map[type] || '';
+    }
+    return name.replace(/[\\/:*?"<>|]/g, '_');
+  }
+
+  function isAudio(type, u) {
+    return (type || '').startsWith('audio') || /\.(mp3|m4a|aac|wav|flac|ogg)(\?|$)/i.test(u);
+  }
+
+  async function fetchWithProgress(u, onProgress) {
+    const res = await fetch(u, { mode: 'cors', credentials: 'omit', redirect: 'follow' });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const total = Number(res.headers.get('content-length') || 0);
+    if (!res.body || !res.body.getReader) {
+      const blob = await res.blob();
+      onProgress(1);
+      return { blob, type: res.headers.get('content-type') || blob.type };
+    }
+    const reader = res.body.getReader();
+    const chunks = [];
+    let received = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      chunks.push(value);
+      received += value.length;
+      onProgress(total ? received / total : null);
+    }
+    const blob = new Blob(chunks, { type: res.headers.get('content-type') || 'application/octet-stream' });
+    onProgress(1);
+    return { blob, type: blob.type };
+  }
+
+  function saveBlob(blob, name) {
+    const a = document.createElement('a');
+    const objUrl = URL.createObjectURL(blob);
+    a.href = objUrl;
+    a.download = name;
+    a.rel = 'noopener';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(objUrl), 60000);
+  }
+
+  async function shareFile(blob, name) {
+    const file = new File([blob], name, { type: blob.type || 'application/octet-stream' });
+    if (navigator.canShare && navigator.canShare({ files: [file] })) {
+      try {
+        await navigator.share({ files: [file], title: name });
+        return true;
+      } catch (e) {
+        if (e && e.name === 'AbortError') return true;
+        return false;
+      }
+    }
+    return false;
+  }
+
+  function renderPreview(src, audio) {
+    preview.style.display = 'block';
+    preview.innerHTML = audio
+      ? '<audio controls playsinline preload="metadata" src="' + src + '"></audio>'
+      : '<video controls playsinline preload="metadata" src="' + src + '"></video>';
+  }
+
+  async function download(u) {
+    if (!u) { setStatus('先粘一个链接', 'err'); return; }
+    if (!/^https?:/i.test(u)) { setStatus('链接要以 http 或 https 开头', 'err'); return; }
+    setStatus('正在抓取…');
+    setProgress(0);
+    hint.textContent = '';
+    preview.style.display = 'none';
+    preview.innerHTML = '';
+
+    try {
+      const { blob, type } = await fetchWithProgress(u, setProgress);
+      const name = fileName(u, type);
+      const audio = isAudio(type, u);
+
+      setProgress(null);
+      const ok = await shareFile(blob, name);
+      if (ok) {
+        setStatus('已打开系统面板，选「存储到文件」就行 · ' + name + ' · ' + (blob.size / 1048576).toFixed(1) + ' MB', 'ok');
+        addHistory(u, name);
+        return;
+      }
+
+      saveBlob(blob, name);
+      setStatus('开始下载 · ' + name + ' · ' + (blob.size / 1048576).toFixed(1) + ' MB', 'ok');
+      hint.textContent = '没弹下载？去 Safari 的下载列表看看，或者点预览里的视频 → 分享 → 存储到文件。';
+      renderPreview(URL.createObjectURL(blob), audio);
+      addHistory(u, name);
+    } catch (e) {
+      setProgress(null);
+      const msg = (e && e.message) || '未知错误';
+      if (/Failed to fetch|NetworkError|Load failed/i.test(msg)) {
+        setStatus('服务器不让网页直接读这个文件（没有跨域授权）。', 'err');
+        hint.innerHTML = '两个办法：<br>1. 点下面的「在播放器里打开」，长按视频选「存储到文件」；<br>2. 用 Safari 打开直链后在下载列表里找。';
+        const open = document.createElement('button');
+        open.textContent = '在播放器里打开';
+        open.className = 'primary';
+        open.style.marginTop = '10px';
+        open.onclick = () => { renderPreview(u, isAudio('', u)); };
+        preview.style.display = 'block';
+        preview.innerHTML = '';
+        preview.appendChild(open);
+      } else {
+        setStatus('失败：' + msg, 'err');
+      }
+    }
+  }
+
+  function addHistory(u, name) {
+    let list = [];
+    try { list = JSON.parse(localStorage.getItem(KEY) || '[]'); } catch (e) {}
+    list = list.filter(x => x.u !== u);
+    list.unshift({ u, name: name || '', t: Date.now() });
+    list = list.slice(0, 10);
+    try { localStorage.setItem(KEY, JSON.stringify(list)); } catch (e) {}
+    renderHistory();
+  }
+
+  function renderHistory() {
+    let list = [];
+    try { list = JSON.parse(localStorage.getItem(KEY) || '[]'); } catch (e) {}
+    if (!list.length) {
+      historyEl.innerHTML = '<div class="empty">还没有记录</div>';
+      return;
+    }
+    historyEl.innerHTML = '';
+    list.forEach(item => {
+      const li = document.createElement('li');
+      const box = document.createElement('div');
+      box.className = 'name';
+      const b = document.createElement('b');
+      b.textContent = item.name || item.u.split('/').pop() || '链接';
+      const s = document.createElement('span');
+      s.textContent = item.u.replace(/^https?:\/\//, '').slice(0, 60);
+      box.appendChild(b); box.appendChild(s);
+      const btn = document.createElement('button');
+      btn.className = 'ghost';
+      btn.textContent = '再来一次';
+      btn.onclick = () => { urlBox.value = item.u; download(item.u); };
+      li.appendChild(box); li.appendChild(btn);
+      historyEl.appendChild(li);
+    });
+  }
+
+  $('go').onclick = () => {
+    const lines = urlBox.value.split('\n').map(s => s.trim()).filter(Boolean);
+    if (lines.length <= 1) { download(lines[0] || ''); return; }
+    setStatus('一次只能一个，先把第一个下了');
+    download(lines[0]);
+  };
+
+  $('paste').onclick = async () => {
+    try {
+      const text = await navigator.clipboard.readText();
+      if (text) { urlBox.value = text.trim(); setStatus('已粘贴'); }
+      else setStatus('剪贴板是空的');
+    } catch (e) {
+      setStatus('浏览器不让读剪贴板，长按输入框粘一下', 'err');
+    }
+  };
+
+  $('clear').onclick = () => {
+    urlBox.value = '';
+    setStatus('');
+    hint.textContent = '';
+    preview.style.display = 'none';
+    preview.innerHTML = '';
+    setProgress(null);
+  };
+
+  const fromQuery = new URLSearchParams(location.search).get('url');
+  if (fromQuery) urlBox.value = fromQuery;
+  renderHistory();
+})();
+</script>
+</body>
+</html>
